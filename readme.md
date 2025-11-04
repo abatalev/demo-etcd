@@ -1,12 +1,17 @@
 # demo-etcd
 
+![](demo-etcd.png)
 
-## use docker compose
-
+## build and run
 ```sh
+./mk.sh
 docker compose up
 ```
 
+## TO DO
+
+- [ ] clear pom
+- [ ] use etcd-browser?
 
 ## See also
 

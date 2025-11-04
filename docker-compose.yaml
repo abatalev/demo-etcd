@@ -1,0 +1,163 @@
+services:
+  docs:
+    image: abatalev/demo_etcd_builddocs:0.0.1
+    ports:
+      - 8087:80
+    networks:
+      - etcd-network
+
+  app:
+    image: abatalev/demo_etcd_service:0.0.1
+    ports:
+      - "8088:8080"  
+    environment:
+      ETCD_ENDPOINTS: http://etcd0:2379,http://etcd1:2379,http://etcd2:2379
+      OTLP_DISABLED: false
+      OTLP_HOST: otel
+    depends_on:
+      - etcd0
+      - etcd1
+      - etcd2
+      - otel
+    networks:
+      - etcd-network
+
+  app2:
+    image: abatalev/demo_etcd_service:0.0.1
+    environment:
+      ETCD_ENDPOINTS: http://etcd0:2379,http://etcd1:2379,http://etcd2:2379
+      OTLP_DISABLED: false
+      OTLP_HOST: otel
+    depends_on:
+      - etcd0
+      - etcd1
+      - etcd2
+      - otel
+    networks:
+      - etcd-network
+
+  etcd0:
+    image: quay.io/coreos/etcd:v3.6.5
+    container_name: etcd0
+    ports:
+      - "2379:2379" # Client port
+      - "2380:2380" # Peer port
+    volumes:
+      - etcd0_data:/etcd
+    environment:
+      ETCD_NAME: etcd0
+      ETCD_INITIAL_CLUSTER: etcd0=http://etcd0:2380,etcd1=http://etcd1:2380,etcd2=http://etcd2:2380
+      ETCD_INITIAL_CLUSTER_STATE: new
+      ETCD_INITIAL_ADVERTISE_PEER_URLS: http://etcd0:2380
+      ETCD_LISTEN_PEER_URLS: http://0.0.0.0:2380
+      ETCD_ADVERTISE_CLIENT_URLS: http://etcd0:2379
+      ETCD_LISTEN_CLIENT_URLS: http://0.0.0.0:2379  
+    networks:
+      - etcd-network
+
+  etcd1:
+    image: quay.io/coreos/etcd:v3.6.5
+    container_name: etcd1
+    volumes:
+      - etcd1_data:/etcd-data
+    environment:
+      ETCD_NAME: etcd1
+      ETCD_INITIAL_CLUSTER: etcd0=http://etcd0:2380,etcd1=http://etcd1:2380,etcd2=http://etcd2:2380
+      ETCD_INITIAL_CLUSTER_STATE: new
+      ETCD_INITIAL_ADVERTISE_PEER_URLS: http://etcd1:2380
+      ETCD_LISTEN_PEER_URLS: http://0.0.0.0:2380
+      ETCD_ADVERTISE_CLIENT_URLS: http://etcd1:2379
+      ETCD_LISTEN_CLIENT_URLS: http://0.0.0.0:2379  
+    networks:
+      - etcd-network
+
+  etcd2:
+    image: quay.io/coreos/etcd:v3.6.5
+    container_name: etcd2
+    volumes:
+      - etcd2_data:/etcd-data
+    environment:
+      ETCD_NAME: etcd2
+      ETCD_INITIAL_CLUSTER: etcd0=http://etcd0:2380,etcd1=http://etcd1:2380,etcd2=http://etcd2:2380
+      ETCD_INITIAL_CLUSTER_STATE: new
+      ETCD_INITIAL_ADVERTISE_PEER_URLS: http://etcd2:2380
+      ETCD_LISTEN_PEER_URLS: http://0.0.0.0:2380
+      ETCD_ADVERTISE_CLIENT_URLS: http://etcd2:2379
+      ETCD_LISTEN_CLIENT_URLS: http://0.0.0.0:2379  
+    networks:
+      - etcd-network
+
+# observability
+  otel:
+    image: otel/opentelemetry-collector-contrib:0.136.0
+    command: [--config=/etc/otel-config.yml]
+    volumes:
+      - ./config/otel-config.yml:/etc/otel-config.yml:ro
+    ports:
+      - "55679:55679"
+    depends_on:
+      - loki
+      - tempo
+    networks:
+      - etcd-network
+
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    command: --config.file=/etc/prometheus/prometheus.yml --log.level=debug
+    ports:
+      - 9090:9090
+    volumes:
+      - ./config/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    links:
+      - otel
+    networks:
+      - etcd-network
+
+  loki:
+    image: grafana/loki:3.2.0
+    command: -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - ./config/loki.yaml:/etc/loki/local-config.yaml
+    ports:
+      - "3100"
+    networks:
+      - etcd-network
+
+  tempo:
+    image: grafana/tempo:2.7.2
+    command: [ "-config.file=/etc/tempo.yaml" ]
+    volumes:
+      - ./config/tempo.yaml:/etc/tempo.yaml
+    ports:
+      - "3200:3200"
+    #   - "4317"  # otlp grpc
+    #   - "4318"      
+    networks:
+      - etcd-network
+
+  grafana:
+    environment:
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Admin
+    image: grafana/grafana:11.6.0
+    volumes:
+      - ./config/grafana.yml:/etc/grafana/provisioning/datasources/default.yml
+      - ./config/dashboard.yaml:/etc/grafana/provisioning/dashboards/main.yaml
+      - ./config/dashboards:/opt/dashboards
+    ports:
+      - "3001:3000"
+    depends_on:  
+      - prometheus
+      - tempo
+      - loki
+    networks:
+      - etcd-network
+
+volumes:
+  etcd0_data:
+  etcd1_data:
+  etcd2_data:
+
+networks:
+  etcd-network:
+    driver: bridge 
